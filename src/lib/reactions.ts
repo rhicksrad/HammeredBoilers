@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { supabase } from './supabase'
+import { db } from './api'
 import { useLiveTable } from './realtime'
 import type { Reaction, ReactionTarget } from './types'
 import { useAuth } from '../auth'
@@ -28,7 +28,7 @@ export function useReactions(type: ReactionTarget, ids: string[]): Reactions {
   const load = useCallback(async (todo: string[]) => {
     for (let i = 0; i < todo.length; i += CHUNK) {
       const part = todo.slice(i, i + CHUNK)
-      const { data, error } = await supabase.from('reactions').select('*').eq('target_type', type).in('target_id', part)
+      const { data, error } = await db.from('reactions').select('*').eq('target_type', type).in('target_id', part)
       if (error) { part.forEach((id) => fetched.current.delete(id)); return }
       setReady(true)
       const got = new Set(part)
@@ -77,7 +77,7 @@ export function useReactions(type: ReactionTarget, ids: string[]): Reactions {
     if (mine) {
       setRows((cur) => { const next = { ...cur }; delete next[mine.id]; return next })
       if (mine.id.startsWith('tmp:')) return
-      const { error } = await supabase.from('reactions').delete().eq('id', mine.id)
+      const { error } = await db.from('reactions').delete().eq('id', mine.id)
       if (error) setRows((cur) => ({ ...cur, [mine.id]: mine }))
       return
     }
@@ -86,7 +86,7 @@ export function useReactions(type: ReactionTarget, ids: string[]): Reactions {
       user_id: myId, emoji, created_at: new Date().toISOString(),
     }
     setRows((cur) => ({ ...cur, [temp.id]: temp }))
-    const { data, error } = await supabase.from('reactions')
+    const { data, error } = await db.from('reactions')
       .insert({ target_type: type, target_id: targetId, emoji }).select().single()
     setRows((cur) => {
       const next = { ...cur }

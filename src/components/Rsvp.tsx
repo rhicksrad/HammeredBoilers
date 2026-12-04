@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Minus, Plus, Users } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { useLiveTable, upsertById } from '../lib/realtime'
 import { isPast, plural } from '../lib/format'
 import type { Game, Profile, Rsvp, RsvpStatus } from '../lib/types'
@@ -17,7 +17,7 @@ export function useRsvps(gameId: string | undefined) {
   const [rows, setRows] = useState<Rsvp[] | null>(null)
   const load = useCallback(() => {
     if (!gameId) return
-    supabase.from('rsvps').select('*').eq('game_id', gameId).then(({ data, error }) => {
+    db.from('rsvps').select('*').eq('game_id', gameId).then(({ data, error }) => {
       if (!error) setRows((data ?? []) as Rsvp[])
       else setRows((cur) => cur ?? [])
     })
@@ -55,7 +55,7 @@ export function RsvpPicker({ game, rows, setRows }: {
       guests: status === 'no' ? 0 : Math.max(0, Math.min(MAX_GUESTS, guests)), updated_at: new Date().toISOString(),
     }
     setRows((cur) => [...(cur ?? []).filter((r) => r.user_id !== me.id), row])
-    const { data, error } = await supabase.from('rsvps')
+    const { data, error } = await db.from('rsvps')
       .upsert({ game_id: game.id, user_id: me.id, status: row.status, guests: row.guests, updated_at: row.updated_at },
         { onConflict: 'game_id,user_id' })
       .select().single()

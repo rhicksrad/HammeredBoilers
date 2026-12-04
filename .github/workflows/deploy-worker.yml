@@ -1,7 +1,7 @@
-name: Deploy file service to Cloudflare
+name: Deploy backend to Cloudflare
 
-# Deploys worker/ (photos and videos in R2). Needs these repo secrets (Settings → Secrets and variables → Actions):
-#   CLOUDFLARE_API_TOKEN   a token from the "Edit Cloudflare Workers" template
+# Deploys worker/ (sign-in, data on D1, live updates, photos and videos in R2). Needs these repo secrets (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN   a token from the "Edit Cloudflare Workers" template, plus D1 Edit
 #   CLOUDFLARE_ACCOUNT_ID  from the Cloudflare dashboard sidebar
 #   FILES_SIGNING_SECRET   any long random string; it signs the photo links
 #   FILES_MIGRATE_TOKEN    another long random string, used once to copy the old photos over (scripts/migrate-to-r2.mjs)
@@ -27,7 +27,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
-          preCommands: npx wrangler r2 bucket create hammered-boilers-files || true
+          preCommands: |
+            npm ci
+            npx wrangler r2 bucket create hammered-boilers-files || true
           secrets: |
             SIGNING_SECRET
             MIGRATE_TOKEN

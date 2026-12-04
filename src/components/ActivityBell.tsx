@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { AtSign, Bell, Camera, ClipboardList, Headphones, Image, MessageCircle, MessageSquare, SmilePlus, UserPlus, UtensilsCrossed, type LucideIcon } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { useLiveTable } from '../lib/realtime'
 import { mentionsMe, plainMentions } from '../lib/mentions'
 import { plural, when } from '../lib/format'
@@ -71,21 +71,21 @@ export default function ActivityBell() {
     if (!myId) return
     setSeen(readSeen(myId))
     const recent = <T,>(q: PromiseLike<{ data: unknown }>, set: (rows: T[]) => void) => q.then(({ data }) => set((data ?? []) as T[]))
-    recent(supabase.from('messages').select('id, game_id, author_id, body, created_at')
+    recent(db.from('messages').select('id, game_id, author_id, body, created_at')
       .neq('author_id', myId).order('created_at', { ascending: false }).limit(KEEP), setPosts)
     // Rows with no creator are the starter list every new game gets, not something a person added.
-    recent(supabase.from('list_items').select('id, game_id, kind, label, created_by, created_at')
+    recent(db.from('list_items').select('id, game_id, kind, label, created_by, created_at')
       .not('created_by', 'is', null).neq('created_by', myId).order('created_at', { ascending: false }).limit(KEEP), setAdded)
-    recent(supabase.from('photos').select('id, game_id, uploader_id, created_at')
+    recent(db.from('photos').select('id, game_id, uploader_id, created_at')
       .neq('uploader_id', myId).order('created_at', { ascending: false }).limit(KEEP), setPics)
-    recent(supabase.from('song_requests').select('id, game_id, requested_by, song, artist, created_at')
+    recent(db.from('song_requests').select('id, game_id, requested_by, song, artist, created_at')
       .neq('requested_by', myId).order('created_at', { ascending: false }).limit(KEEP), setSongs)
     // Reactions to your things (owner_id is filled in by the database) and comments on anyone's pics.
-    recent(supabase.from('reactions').select('id, target_type, target_id, user_id, emoji, created_at')
+    recent(db.from('reactions').select('id, target_type, target_id, user_id, emoji, created_at')
       .eq('owner_id', myId).neq('user_id', myId).order('created_at', { ascending: false }).limit(KEEP), setReacts)
-    recent(supabase.from('photo_comments').select('id, photo_id, author_id, body, created_at')
+    recent(db.from('photo_comments').select('id, photo_id, author_id, body, created_at')
       .neq('author_id', myId).order('created_at', { ascending: false }).limit(KEEP), setComments)
-    supabase.from('games').select('id, opponent')
+    db.from('games').select('id, opponent')
       .then(({ data }) => setGames(Object.fromEntries((data ?? []).map((g) => [g.id, g.opponent as string]))))
   }, [myId])
 
@@ -192,12 +192,12 @@ export default function ActivityBell() {
       // Open the pic itself, or the chat the message is in.
       let { type, id } = a.target
       if (type === 'comment') {
-        const { data } = await supabase.from('photo_comments').select('photo_id').eq('id', id).maybeSingle()
+        const { data } = await db.from('photo_comments').select('photo_id').eq('id', id).maybeSingle()
         if (!data) return
         ;[type, id] = ['photo', data.photo_id as string]
       }
       if (type === 'photo') return navigate(`/gallery?photo=${id}`)
-      const { data } = await supabase.from('messages').select('game_id').eq('id', id).maybeSingle()
+      const { data } = await db.from('messages').select('game_id').eq('id', id).maybeSingle()
       if (!data) return
       return navigate(data.game_id ? `/game/${data.game_id}?tab=chat` : '/playground')
     }

@@ -67,15 +67,16 @@ nothing live works until you're back online.
 - React + Vite, hosted free on GitHub Pages (`.github/workflows/deploy-pages.yml` deploys every push to `main`).
 - Installable as an app: [`public/manifest.webmanifest`](public/manifest.webmanifest), icons in `public/icons/`, and a
   service worker ([`public/sw.js`](public/sw.js)) that caches only the app itself. The page is fetched fresh each open,
-  so deploys show up right away; Supabase and the other APIs are never cached.
-- Supabase (free tier) handles email login, Postgres and realtime. Photos and videos go to Cloudflare R2 through a small
-  Worker ([`worker/`](worker/README.md)) once `filesUrl` is set in `public/config.js`; until then they use Supabase storage.
-  [`keep-awake.yml`](.github/workflows/keep-awake.yml) (and the Worker, on its own schedule) pings Supabase every few
-  days so the free project never pauses. Supabase project:
-  `hammered-boilers` (ref `noyvywdgqugdvsuvtwty`, East US).
+  so deploys show up right away; the backend and the other APIs are never cached.
+- Cloudflare runs the backend: one Worker ([`worker/`](worker/README.md), `hammered-boilers-files.hicksrch.workers.dev`)
+  handles sign-in, the data (a D1 database, `hammered-boilers`), live updates (a Durable Object) and photos and videos
+  (R2). [`worker/db.js`](worker/db.js) holds the crew's rules: who may read, add, change or delete what.
+  [`worker/schema.sql`](worker/schema.sql) is the database. It all ran on Supabase until December 2026; the old project
+  (`hammered-boilers`, ref `noyvywdgqugdvsuvtwty`) is still there, read-only, as a fallback until it's retired, and
+  [`keep-awake.yml`](.github/workflows/keep-awake.yml) (and the Worker's cron) keep it from pausing until then.
 - Schedule: ESPN's public feed (Purdue = team 2509). Weather: Open-Meteo (Ross-Ade Stadium). Neither needs a key.
-- [`public/config.js`](public/config.js) holds the Supabase URL and **publishable** key. Those are meant to be public.
-  Row-level security in [`supabase/schema.sql`](supabase/schema.sql) is what keeps the data private.
+- [`public/config.js`](public/config.js) holds the Worker's URL. It's meant to be public: the Worker only lets signed-in
+  crew members in.
 
 ## Signing in
 
@@ -90,13 +91,13 @@ No emails are sent. Enter your email:
 **Forgot a password:** anyone in the crew hits **Reset** next to that person on the Crew page. The next time they
 sign in, they pick a new one. You can also change your own password on the Crew page.
 
-How it's enforced (all in [`supabase/schema.sql`](supabase/schema.sql)):
+How it's enforced (in [`worker/auth.js`](worker/auth.js)):
 
-- A trigger on `auth.users` refuses accounts for emails that aren't on the crew list.
-- `email_status()` tells the sign-in page which screen to show.
-- `set_first_password()` and `reset_member_password()` handle first and forgotten passwords.
-
-Supabase's email confirmation is turned off (`enable_confirmations = false` in `supabase/config.toml`).
+- Only emails on the crew list (`members`) can make an account or sign in.
+- `/auth/status` tells the sign-in page which screen to show.
+- `/auth/first-password` and `/auth/reset` handle first and forgotten passwords.
+- Passwords are stored as bcrypt hashes (the same ones Supabase had, so nobody had to change theirs). A sign-in lasts a
+  year on that device, or until **Sign out**.
 
 The trade-off: whoever first signs in with a crew email picks that account's password. That's fine for a tailgate
 site. If it ever goes wrong, hit Reset.
@@ -105,9 +106,11 @@ site. If it ever goes wrong, hit Reset.
 
 | Want to… | Do this |
 |---|---|
-| Change the default list for new games | Edit `list_template` in Supabase (Table Editor), or the insert in `schema.sql` |
-| Change the database | Edit `supabase/schema.sql` (it's safe to re-run), then `supabase db query --linked --project-ref noyvywdgqugdvsuvtwty -f supabase/schema.sql` |
-| Run it locally | `npm install`, then `npm run dev`, then open http://localhost:5173 |
+| Look at or fix data | `cd worker && npx wrangler d1 execute hammered-boilers --remote --command "select * from games"` |
+| Change the default list for new games | Edit `list_template`: `npx wrangler d1 execute hammered-boilers --remote --command "insert into list_template (kind, label, sort) values ('food', 'Pizza', 110)"` (from `worker/`) |
+| Change the database | Edit `worker/schema.sql` (it's safe to re-run), then `cd worker && npx wrangler d1 execute hammered-boilers --remote --file schema.sql` |
+| Change the backend | Edit `worker/`; pushing to `main` deploys it (or `cd worker && npm ci && npx wrangler deploy`) |
+| Run it locally | `cd worker && npm ci && npx wrangler dev` (a local copy of the database: load it with `node scripts/supabase-to-d1.mjs` then `npx wrangler d1 execute hammered-boilers --local --file .import.sql`), then in the repo root `npm install` and `npm run dev`, with `apiUrl` in `public/config.js` pointed at http://localhost:8787 |
 | Add a non-ESPN game (bowl, road trip) | Gameday page → **Add a game by hand** |
 
 The local database password lives in `.env.local` (gitignored). The CLI is already logged in on this machine.

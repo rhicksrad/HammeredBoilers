@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { db } from './api'
 
 // ESPN's public schedule feed (CORS-open). Purdue's team id is 2509.
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/college-football/teams/2509/schedule'
@@ -59,7 +59,7 @@ export async function syncHomeGames(force = false): Promise<number | null> {
   })
 
   if (rows.length) {
-    const { error } = await supabase.from('games').upsert(rows, { onConflict: 'espn_id' })
+    const { error } = await db.from('games').upsert(rows, { onConflict: 'espn_id' })
     if (error) throw error
   }
   try { localStorage.setItem(LAST_SYNC_KEY, String(Date.now())) } catch { /* private mode */ }

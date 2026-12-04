@@ -4,7 +4,8 @@
 //   SUPABASE_SECRET_KEY=sb_secret_... FILES_URL=https://hammered-boilers-files.<you>.workers.dev \
 //   MIGRATE_TOKEN=<same value as the worker secret> node scripts/migrate-to-r2.mjs
 //
-// The secret key is in Supabase → Project Settings → API Keys. Don't commit it.
+// Use the legacy service_role key (Supabase → Project Settings → API Keys → Legacy); storage refuses the new
+// sb_secret_ keys. Don't commit it. (Everything was copied by 2026-12-04; the site no longer reads Supabase.)
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://noyvywdgqugdvsuvtwty.supabase.co'
 const { SUPABASE_SECRET_KEY: key, FILES_URL, MIGRATE_TOKEN } = process.env
@@ -12,8 +13,8 @@ if (!key || !FILES_URL || !MIGRATE_TOKEN) {
   console.error('Set SUPABASE_SECRET_KEY, FILES_URL and MIGRATE_TOKEN.')
   process.exit(1)
 }
-// New-style secret keys go in the apikey header only; legacy service_role JWTs go in both.
-const auth = key.startsWith('sb_secret_') ? { apikey: key } : { apikey: key, authorization: `Bearer ${key}` }
+// Storage wants the key in both headers (new sb_secret_ keys and legacy service_role JWTs alike).
+const auth = { apikey: key, authorization: `Bearer ${key}` }
 const enc = (p) => p.split('/').map(encodeURIComponent).join('/')
 
 async function list(prefix) {

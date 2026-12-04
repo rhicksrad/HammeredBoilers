@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, ListMusic, Search, Star, X } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { useLiveTable } from '../lib/realtime'
 import { useAuth } from '../auth'
 import { PLAYLIST_URL, appleUrl, matches, trackUrl } from '../lib/playlist'
@@ -22,11 +22,11 @@ export default function Playlist({ data }: { data: PlaylistData }) {
   const [showAll, setShowAll] = useState(false)
 
   const load = useCallback(() => {
-    supabase.from('song_scores').select('*').then(({ data: rows, error }) => {
+    db.from('song_scores').select('*').then(({ data: rows, error }) => {
       // Before the ratings schema is applied the table doesn't exist: just hide the ratings.
       setScores(error ? null : Object.fromEntries(((rows ?? []) as SongScore[]).map((r) => [r.id, r])))
     })
-    supabase.from('song_ratings').select('song_id, score')
+    db.from('song_ratings').select('song_id, score')
       .then(({ data: rows }) => setMyScores(Object.fromEntries((rows ?? []).map((r) => [r.song_id, r.score]))))
   }, [])
   useEffect(load, [load])
@@ -57,8 +57,8 @@ export default function Playlist({ data }: { data: PlaylistData }) {
       } }
     })
     const { error } = score === null
-      ? await supabase.from('song_ratings').delete().eq('song_id', key).eq('user_id', me.id)
-      : await supabase.from('song_ratings').upsert({ song_id: key, user_id: me.id, score }, { onConflict: 'song_id,user_id' })
+      ? await db.from('song_ratings').delete().eq('song_id', key).eq('user_id', me.id)
+      : await db.from('song_ratings').upsert({ song_id: key, user_id: me.id, score }, { onConflict: 'song_id,user_id' })
     setErr(error?.message ?? null)
     if (error) load()
   }

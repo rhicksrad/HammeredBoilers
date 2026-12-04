@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ComponentType } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth } from './auth'
-import { isConfigured, supabase } from './lib/supabase'
+import { auth, isConfigured } from './lib/api'
 import Layout from './components/Layout'
 import Logo from './components/Logo'
 import Home from './pages/Home'
@@ -84,7 +84,7 @@ function NotOnList({ email }: { email: string }) {
         </p>
         <div className="row">
           <button className="btn gold" onClick={refreshMember}>I've been added</button>
-          <button className="btn ghost" onClick={() => supabase.auth.signOut()}>Use a different email</button>
+          <button className="btn ghost" onClick={() => auth.signOut()}>Use a different email</button>
         </div>
       </div>
     </div>
@@ -98,7 +98,7 @@ function SetupNeeded() {
         <Logo size={56} />
         <h1 className="display">Almost there</h1>
         <p>
-          The site isn't connected to Supabase yet. Put the project URL and publishable key in <code>public/config.js</code>{' '}
+          The site isn't connected to its backend yet. Put the Worker's URL in <code>public/config.js</code>{' '}
           and redeploy. The README walks through it.
         </p>
       </div>

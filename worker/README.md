@@ -1,41 +1,49 @@
-# File service (Cloudflare R2)
+# Backend (Cloudflare Worker)
 
-Stores the site's photos, videos, chat pics and avatars in Cloudflare R2 instead of the Supabase `gallery` bucket.
-R2 has 10 GB free, then $0.015/GB a month, and downloads are always free. The rules are the same as before: only
-crew members get in, you can only upload or delete your own files, and the site gets short-lived signed links.
-It also pings Supabase every other day so the free project never pauses for inactivity.
+Everything behind the site: sign-in and sessions, the data, live updates, and photos and videos. It replaced Supabase
+in December 2026. One Worker, `hammered-boilers-files` (the name is from when it only held files; keeping it kept the URL):
 
-Until `filesUrl` is set in `public/config.js`, the site keeps using Supabase storage, so this can be merged first.
+| File | What |
+|---|---|
+| [`auth.js`](auth.js) | Sign-in. Passwords are bcrypt hashes (carried over from Supabase unchanged); sessions are random tokens, stored hashed |
+| [`db.js`](db.js) | The data API: each table's rules (who may read, add, change or delete what), what row-level security did before |
+| [`schema.sql`](schema.sql) | The D1 database `hammered-boilers`: tables, checks, and triggers for rating totals and new games' starter lists |
+| [`live.js`](live.js) | A Durable Object that pushes every change to everyone's open screens over a WebSocket |
+| [`index.js`](index.js) | Routes, and the file service on R2 (`hammered-boilers-files` bucket) |
 
-## Set it up
+Pushing `worker/` to `main` deploys it (`.github/workflows/deploy-worker.yml`), or deploy by hand:
+`cd worker && npm ci && npx wrangler deploy`.
 
-1. **Cloudflare:** turn on R2 (sidebar → R2 Object Storage). Copy your **Account ID**. Create an API token from the
-   **Edit Cloudflare Workers** template and check it includes **Workers R2 Storage: Edit**.
-2. **GitHub** (repo → Settings → Secrets and variables → Actions → New repository secret), add:
-   - `CLOUDFLARE_API_TOKEN`: the token
-   - `CLOUDFLARE_ACCOUNT_ID`: the Account ID
-   - `FILES_SIGNING_SECRET`: any long random string (it signs the photo links)
-   - `FILES_MIGRATE_TOKEN`: another long random string (used once, to copy the old photos)
-3. **Deploy:** Actions → **Deploy file service to Cloudflare** → Run workflow. It creates the
-   `hammered-boilers-files` bucket and deploys to `https://hammered-boilers-files.<your subdomain>.workers.dev`.
-   After that it redeploys on its own whenever `worker/` changes on `main`.
-4. **Copy the old files over** (paths stay the same, so nothing in the database changes; safe to re-run):
+The secrets (`SIGNING_SECRET` signs the photo links, `MIGRATE_TOKEN` was for the one-time photo copy) are set with
+`wrangler secret put` or the deploy workflow, never in `wrangler.toml`.
 
-   ```sh
-   SUPABASE_SECRET_KEY=sb_secret_... \
-   FILES_URL=https://hammered-boilers-files.<your subdomain>.workers.dev \
-   MIGRATE_TOKEN=<the FILES_MIGRATE_TOKEN value> \
-   node scripts/migrate-to-r2.mjs
-   ```
+## Moving off Supabase
 
-   The secret key is in Supabase → Project Settings → API Keys.
-5. **Switch the site over:** add `filesUrl: 'https://hammered-boilers-files.<your subdomain>.workers.dev'` to
-   `public/config.js` and push. This can come before or after step 4: until a file is copied, the Worker signs a
-   link to it in the old Supabase bucket instead, and deletes remove both copies.
+- `node scripts/supabase-to-d1.mjs --apply` copies accounts (with their password hashes), the crew list and every table
+  from Supabase into D1, adding only rows D1 doesn't have (`--replace` empties D1 first). Needs the Supabase CLI and
+  wrangler logged in.
+- Anyone still signed in from the Supabase days is swapped onto a new session without typing anything
+  (`POST /auth/exchange`, which checks their old token with Supabase). That only works while the Supabase project is up.
+- All photos were copied from the Supabase bucket to R2 with `scripts/migrate-to-r2.mjs`.
 
-Once everything's on R2, the old files can be deleted from the Supabase bucket to free its 1 GB.
+## Data and auth routes
 
-## Routes
+| Route | Who | What |
+|---|---|---|
+| `POST /auth/status` `{ email }` | anyone | `not_member`, `new`, `set_password` or `password`: which sign-in screen to show |
+| `POST /auth/login` `{ email, password }` | crew | A session `{ token, user }` |
+| `POST /auth/signup`, `/auth/first-password` `{ email, password }` | crew emails | First password for a new account, or after a Reset |
+| `GET /auth/me` | signed in | `{ user, member, dj }` |
+| `POST /auth/password` `{ password }` | signed in | Change your own password |
+| `POST /auth/reset` `{ email }` | crew | Clear someone's password; they pick a new one next sign-in |
+| `POST /auth/logout` | signed in | End this session |
+| `POST /db` `{ table, action, columns, filters, order, limit, single, values, onConflict, returning }` | crew | One query, built by `src/lib/api.ts` |
+| `POST /rpc/my_food_scores` `{ game_id }` | crew | Your own food ratings for one game |
+| `GET /live?token=…` | crew | WebSocket: `{ events: [{ table, type, row }] }` for every change |
+
+The session token goes in `authorization: Bearer <token>` (in the query for the WebSocket).
+
+## File routes
 
 | Route | Who | What |
 |---|---|---|
@@ -47,4 +55,4 @@ Once everything's on R2, the old files can be deleted from the Supabase bucket t
 | `GET /f/<path>?e=…&s=…` | anyone with the link | The file, with range requests for video |
 | `PUT /migrate/<path>` | `x-migrate-token` | One-time copy from Supabase |
 
-"Crew" means a valid Supabase session whose email passes `public.is_member()`.
+"Crew" means a signed-in account whose email is on the crew list (`members`).

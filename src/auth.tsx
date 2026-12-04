@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Session } from '@supabase/supabase-js'
-import { supabase } from './lib/supabase'
+import { auth, db, type Session } from './lib/api'
 import { useLiveTable } from './lib/realtime'
 import type { Profile } from './lib/types'
 
@@ -24,11 +23,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<Record<string, Profile>>({})
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    auth.getSession().then(({ data }) => {
       setSession(data.session)
       setLoading(false)
     })
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data: sub } = auth.onAuthStateChange((_e, s) => setSession(s))
     return () => sub.subscription.unsubscribe()
   }, [])
 
@@ -36,14 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshMember = useCallback(async () => {
     if (!userId) return setMember(null)
-    const { data, error } = await supabase.rpc('is_member')
-    setMember(error ? false : Boolean(data))
+    const { data, error } = await auth.me()
+    setMember(error ? false : Boolean(data?.member))
   }, [userId])
 
   useEffect(() => { refreshMember() }, [refreshMember])
 
   const loadProfiles = useCallback(() => {
-    supabase.from('profiles').select('*').then(({ data, error }) => {
+    db.from('profiles').select('*').then(({ data, error }) => {
       if (error) return // keep what we have rather than blanking every name and avatar
       setProfiles(Object.fromEntries((data ?? []).map((p) => [p.id, p as Profile])))
     })
@@ -60,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!userId) return 'Not signed in'
     // Saving a name finishes onboarding; a photo uploaded mid-onboarding doesn't close the welcome form.
     const changes = 'display_name' in patch ? { ...patch, onboarded: true } : patch
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('profiles').update(changes).eq('id', userId).select().single()
     if (error) return error.message
     setProfiles((all) => ({ ...all, [userId]: data as Profile }))

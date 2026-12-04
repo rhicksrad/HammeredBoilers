@@ -1,18 +1,37 @@
-# Cloudflare Worker that stores the site's photos and videos in R2. See worker/README.md.
+# The site's backend on Cloudflare: sign-in, data (D1), live updates (a Durable Object) and photos/videos (R2).
+# See worker/README.md. (The name is from when it only held files; keeping it keeps the URL.)
 name = "hammered-boilers-files"
 main = "index.js"
 compatibility_date = "2026-09-01"
 
-# Ping Supabase every other day so the free project never pauses for inactivity.
+# Pings the old Supabase project every other day so it doesn't pause while it's kept as a fallback.
+# Drop this (and SUPABASE_* below) once Supabase is retired.
 [triggers]
 crons = ["17 12 */2 * *"]
+
+[observability]
+enabled = true
 
 [[r2_buckets]]
 binding = "FILES"
 bucket_name = "hammered-boilers-files"
 
-# Same public values as public/config.js. The secrets (SIGNING_SECRET, MIGRATE_TOKEN) are set with
-# `wrangler secret put` or the deploy workflow, never here.
+[[d1_databases]]
+binding = "DB"
+database_name = "hammered-boilers"
+database_id = "697e28c9-6fea-4014-896b-800e6f456b97"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveHub"]
+
+# The old Supabase project: only used to keep it awake, and to swap a Supabase session someone still has saved
+# for a new one (POST /auth/exchange) so nobody is signed out by the move. Both values are public.
+# The secrets (SIGNING_SECRET, MIGRATE_TOKEN) are set with `wrangler secret put` or the deploy workflow, never here.
 [vars]
 SUPABASE_URL = "https://noyvywdgqugdvsuvtwty.supabase.co"
 SUPABASE_KEY = "sb_publishable_bRUkqd9hk_WeXjyecWSlng_fnydSie9"
