@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Headphones, KeyRound, LogOut, UserMinus, UserPlus } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { auth, db } from '../lib/api'
 import { useAuth } from '../auth'
 import { Avatar, badgeFor, DEFAULT_BADGE } from '../components/Avatar'
 import AvatarPicker from '../components/AvatarPicker'
@@ -30,7 +30,7 @@ export default function Crew() {
   }, [myId])
 
   const loadMembers = () =>
-    supabase.from('members').select('email, created_at, dj').order('created_at').then(({ data }) => setMembers((data ?? []) as Member[]))
+    db.from('members').select('email, created_at, dj').order('created_at').then(({ data }) => setMembers((data ?? []) as Member[]))
   useEffect(() => { loadMembers() }, [])
 
   const SITE = 'https://rhicksrad.github.io/HammeredBoilers/'
@@ -38,7 +38,7 @@ export default function Crew() {
   const addMember = async (raw: string) => {
     const email = raw.trim().toLowerCase()
     setErr(null); setNote(null)
-    const { error } = await supabase.from('members').insert({ email, invited_by: me?.id })
+    const { error } = await db.from('members').insert({ email, invited_by: me?.id })
     if (error) { setErr(error.code === '23505' ? 'Already on the list.' : error.message); return false }
     setNote(`${email} is in. Send them ${SITE} and they'll pick a password the first time they sign in.`)
     loadMembers()
@@ -48,7 +48,7 @@ export default function Crew() {
   const resetPassword = async (email: string) => {
     if (!confirm(`Reset the password for ${email}? They'll pick a new one next time they sign in.`)) return
     setErr(null); setNote(null)
-    const { error } = await supabase.rpc('reset_member_password', { p_email: email })
+    const { error } = await auth.resetPassword(email)
     if (error) setErr(error.message)
     else setNote(`Done. ${email} can sign in and pick a new password.`)
   }
@@ -115,7 +115,7 @@ export default function Crew() {
                     <button className="btn ghost sm danger" title="Remove from the crew" aria-label={`Remove ${m.email}`} onClick={async () => {
                       if (!confirm(`Remove ${m.email} from the crew? They'll lose access.`)) return
                       setErr(null); setNote(null)
-                      const { error } = await supabase.from('members').delete().eq('email', m.email)
+                      const { error } = await db.from('members').delete().eq('email', m.email)
                       if (error) setErr(error.message)
                       loadMembers()
                     }}>
@@ -134,7 +134,7 @@ export default function Crew() {
         <form className="row" onSubmit={async (e) => {
           e.preventDefault()
           if (newPw.length < 6) return setPwNote('At least 6 characters.')
-          const { error } = await supabase.auth.updateUser({ password: newPw })
+          const { error } = await auth.updatePassword(newPw)
           setPwNote(error ? error.message : 'Password changed.')
           if (!error) setNewPw('')
         }}>
@@ -154,7 +154,7 @@ export default function Crew() {
         </section>
       )}
 
-      <button className="btn ghost" onClick={() => supabase.auth.signOut()}><LogOut size={16} aria-hidden="true" />Sign out</button>
+      <button className="btn ghost" onClick={() => auth.signOut()}><LogOut size={16} aria-hidden="true" />Sign out</button>
     </div>
   )
 }

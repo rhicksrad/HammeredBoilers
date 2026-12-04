@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ExternalLink, Headphones, Plus, Printer, Undo2, X } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { useLiveTable, upsertById } from '../lib/realtime'
 import { gameDay, gameTime, when } from '../lib/format'
 import type { Game, PlaylistTrack, Profile, SongRequest, SongStatus } from '../lib/types'
@@ -28,7 +28,7 @@ export default function DjBooth({ game }: { game: Game }) {
   const playlist = usePlaylist()
 
   const load = useCallback(() => {
-    supabase.from('song_requests').select('*').eq('game_id', game.id).then(({ data, error }) => {
+    db.from('song_requests').select('*').eq('game_id', game.id).then(({ data, error }) => {
       setErr(error?.message ?? null)
       if (!error) setReqs((data ?? []) as SongRequest[])
       else setReqs((cur) => cur ?? [])
@@ -38,7 +38,7 @@ export default function DjBooth({ game }: { game: Game }) {
   useEffect(() => {
     setReqs(null)
     load()
-    supabase.from('members').select('email').eq('dj', true)
+    db.from('members').select('email').eq('dj', true)
       .then(({ data }) => setDjEmails((data ?? []).map((m) => m.email as string)))
   }, [game.id, load])
 
@@ -69,18 +69,18 @@ export default function DjBooth({ game }: { game: Game }) {
 
   const patch = async (id: string, changes: Partial<SongRequest>) => {
     setReqs((cur) => cur?.map((x) => (x.id === id ? { ...x, ...changes } : x)) ?? cur)
-    const { error } = await supabase.from('song_requests').update(changes).eq('id', id)
+    const { error } = await db.from('song_requests').update(changes).eq('id', id)
     setErr(error?.message ?? null)
   }
   const remove = async (id: string) => {
     setReqs((cur) => cur?.filter((x) => x.id !== id) ?? cur)
-    const { error } = await supabase.from('song_requests').delete().eq('id', id)
+    const { error } = await db.from('song_requests').delete().eq('id', id)
     setErr(error?.message ?? null)
   }
   const add = async (song: string, artist: string, note: string) => {
     const dup = reqs?.find((r) => r.song.trim().toLowerCase() === song.toLowerCase())
     if (dup) { setErr(`"${dup.song}" is already on the board (${nameOf(profiles[dup.requested_by])} asked).`); return false }
-    const { data, error } = await supabase.from('song_requests').insert({
+    const { data, error } = await db.from('song_requests').insert({
       game_id: game.id, song, artist: artist || null, note: note || null,
       ...(amDj ? { status: 'approved' } : {}), // the DJ's own adds go straight on the list
     }).select().single()

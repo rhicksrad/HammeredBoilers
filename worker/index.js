@@ -1,10 +1,15 @@
-// File service for photos, videos, chat pics and avatars, stored in Cloudflare R2.
-// It stands in for the Supabase "gallery" bucket with the same rules:
-// - Only signed-in crew members (public.is_member() in Supabase) can sign links, upload or delete.
-// - You can only upload or delete under your own "<user id>/" folder.
-// - Files are private; the site gets short-lived signed links, like Supabase's createSignedUrls.
+// The site's backend on Cloudflare (it replaced Supabase). One Worker:
+// - Sign-in and sessions (auth.js), the data API with the crew's rules (db.js) on D1, live updates (live.js).
+// - The file service for photos, videos, chat pics and avatars, stored in R2:
+//   - Only signed-in crew members can sign links, upload or delete.
+//   - You can only upload or delete under your own "<user id>/" folder.
+//   - Files are private; the site gets short-lived signed links.
 //
 // Routes:
+//   POST   /auth/<action>                                                          (see auth.js)
+//   POST   /db          { table, action, ... }  -> { data }                       (crew only, see db.js)
+//   POST   /rpc/<name>  { ...args }             -> { data }                       (crew only)
+//   GET    /live?token=<session>                WebSocket of every change          (crew only)
 //   POST   /sign        { paths, ttl?, download? }  -> { urls: [{ path, url }] }    (crew only)
 //   PUT    /o/<path>    body = the file                                            (crew only, own folder)
 //   POST   /delete      { paths }                                                  (crew only, own folder)
@@ -12,11 +17,13 @@
 //   POST   /hashes      { paths }  -> { hashes: { <path>: <md5> } }  to spot duplicates (crew only)
 //   GET    /f/<path>?e=<expires>&s=<signature>[&d=<download name>]                 (signed link)
 //   PUT    /migrate/<path>  header x-migrate-token                                 (one-time copy from Supabase)
-// It also pings Supabase on a schedule so the free project never pauses (see wrangler.toml).
+
+import { authRoute, crew, whoIs } from './auth.js'
+import { ApiError, TABLES, fromDb, runQuery, friendly } from './db.js'
+export { LiveHub } from './live.js'
 
 const MAX_BYTES = 100 * 1024 * 1024 // Workers' request body cap on the free plan
 const MAX_TTL = 24 * 3600
-const AUTH_TTL_MS = 60_000
 const FREE_BYTES = 10 * 1024 ** 3 // R2 free tier: 10 GB-month of storage
 
 const CORS = {
@@ -28,13 +35,26 @@ const CORS = {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
     try {
       const url = new URL(req.url)
       const route = url.pathname.split('/')[1]
       const path = decodeURIComponent(url.pathname.slice(route.length + 2))
       if (route === 'f' && (req.method === 'GET' || req.method === 'HEAD')) return await serve(req, env, url, path)
+      if (route === 'auth') {
+        const res = await authRoute(req, env, path)
+        // A brand-new account: show its profile on everyone's screen.
+        if (res?.created) {
+          const row = await env.DB.prepare('SELECT * FROM profiles WHERE id = ?').bind(res.created).first()
+          if (row) ctx.waitUntil(hub(env).broadcast([{ table: 'profiles', type: 'INSERT', row: fromDb(TABLES.profiles, row) }]).catch(() => {}))
+          delete res.created
+        }
+        return json(res)
+      }
+      if (route === 'db' && req.method === 'POST') return await data(req, env, ctx)
+      if (route === 'rpc' && req.method === 'POST') return await rpc(req, env, path)
+      if (route === 'live') return await live(req, env, url)
       if (route === 'sign' && req.method === 'POST') return await sign(req, env, url)
       if (route === 'o' && req.method === 'PUT') return await upload(req, env, path)
       if (route === 'delete' && req.method === 'POST') return await remove(req, env)
@@ -44,13 +64,14 @@ export default {
       return text('Not found', 404)
     } catch (e) {
       if (e instanceof Response) return e
-      return text(`Server error: ${e.message}`, 500)
+      const err = friendly(e)
+      return json({ error: { message: err.message, ...(err.code ? { code: err.code } : {}) } }, err.status)
     }
   },
 
-  // Keep the free Supabase project awake: it pauses after a week with no activity.
+  // Keep the old Supabase project awake (it pauses after a week idle) until it's retired after the move.
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(fetch(`${env.SUPABASE_URL}/rest/v1/games?select=id&limit=1`, { headers: { apikey: env.SUPABASE_KEY } }))
+    if (env.SUPABASE_URL) ctx.waitUntil(fetch(`${env.SUPABASE_URL}/rest/v1/games?select=id&limit=1`, { headers: { apikey: env.SUPABASE_KEY } }))
   },
 }
 
@@ -60,31 +81,43 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const validPath = (p) => typeof p === 'string' && p.length > 0 && p.length < 512 && !p.startsWith('/') && !p.split('/').includes('..')
 
 // ---------------------------------------------------------------------------
-// Who's asking: the Supabase session token the site already has, checked against Supabase itself.
+// Data
 // ---------------------------------------------------------------------------
-const authCache = new Map()
+const hub = (env) => env.LIVE.get(env.LIVE.idFromName('crew'))
 
-const tokenOf = (req) => (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
-
-async function crewMember(req, env) {
-  const token = tokenOf(req)
-  if (!token) throw text('Sign in first', 401)
-  const hit = authCache.get(token)
-  if (hit && hit.until > Date.now()) return hit.uid
-
-  const headers = { apikey: env.SUPABASE_KEY, authorization: `Bearer ${token}` }
-  const user = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers })
-  if (!user.ok) throw text('Sign in first', 401)
-  const { id } = await user.json()
-  const member = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/is_member`, {
-    method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}',
-  })
-  if (!member.ok || (await member.json()) !== true) throw text('Crew only', 403)
-
-  if (authCache.size > 500) authCache.clear()
-  authCache.set(token, { uid: id, until: Date.now() + AUTH_TTL_MS })
-  return id
+async function data(req, env, ctx) {
+  const me = await crew(env.DB, req)
+  const q = await req.json().catch(() => null)
+  if (!q) throw new ApiError('Bad request')
+  const { data, events } = await runQuery(env.DB, me, q)
+  if (events.length) ctx.waitUntil(hub(env).broadcast(events).catch(() => {}))
+  return json({ data })
 }
+
+// The few things that aren't one table.
+async function rpc(req, env, name) {
+  const me = await crew(env.DB, req)
+  const args = await req.json().catch(() => ({}))
+  if (name === 'my_food_scores') {
+    // Your own ratings on one game's food (ratings are anonymous: nobody else's are readable).
+    const { results } = await env.DB.prepare(
+      `SELECT r.item_id, r.score FROM food_ratings r JOIN list_items i ON i.id = r.item_id
+        WHERE r.user_id = ? AND i.game_id = ?`,
+    ).bind(me.id, String(args.game_id ?? '')).all()
+    return json({ data: results })
+  }
+  throw new ApiError('Not found', 404)
+}
+
+// The WebSocket for live updates. Browsers can't set headers on a WebSocket, so the session rides in the query.
+async function live(req, env, url) {
+  const me = await whoIs(env.DB, url.searchParams.get('token') || '')
+  if (!me) return text('Sign in first', 401)
+  if (!me.member) return text('Crew only', 403)
+  return hub(env).fetch(req)
+}
+
+const crewMember = async (req, env) => (await crew(env.DB, req)).id
 
 const ownedBy = (uid, p) => validPath(p) && p.startsWith(`${uid}/`)
 
@@ -121,25 +154,7 @@ async function sign(req, env, url) {
     const q = new URLSearchParams({ e: String(e), s, ...(d ? { d } : {}) })
     return { path: p, url: `${url.origin}/f/${p.split('/').map(encodeURIComponent).join('/')}?${q}` }
   }))
-  const missing = valid.filter((_, i) => !inR2[i])
-  if (missing.length) urls.push(...(await supabaseLinks(req, env, missing, life, d)))
   return json({ urls })
-}
-
-// Files not copied over from the old Supabase bucket yet (scripts/migrate-to-r2.mjs): sign them there instead,
-// as the same user, so nothing goes missing while the copy runs.
-async function supabaseLinks(req, env, paths, life, download) {
-  const res = await fetch(`${env.SUPABASE_URL}/storage/v1/object/sign/gallery`, {
-    method: 'POST',
-    headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${tokenOf(req)}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ paths, expiresIn: life }),
-  })
-  if (!res.ok) return []
-  const rows = await res.json()
-  return rows.filter((r) => r.signedURL && !r.error).map((r) => ({
-    path: r.path,
-    url: `${env.SUPABASE_URL}/storage/v1${r.signedURL}${download ? `&download=${encodeURIComponent(download)}` : ''}`,
-  }))
 }
 
 async function serve(req, env, url, path) {
@@ -199,12 +214,6 @@ async function remove(req, env) {
   if (mine.length) {
     await env.FILES.delete(mine)
     dropIndex()
-    // Also drop any copy still in the old Supabase bucket, so the migration script doesn't bring it back.
-    await fetch(`${env.SUPABASE_URL}/storage/v1/object/gallery`, {
-      method: 'DELETE',
-      headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${tokenOf(req)}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ prefixes: mine }),
-    }).catch(() => {})
   }
   return json({ deleted: mine })
 }
@@ -219,8 +228,7 @@ async function migrate(req, env, path) {
 
 // ---------------------------------------------------------------------------
 // Content hashes, so the same file uploaded by two people shows once. R2's etag for a single-part upload (all of
-// ours) is the MD5 of the file, so this reads nothing but each file's metadata. Files still only in Supabase
-// are left out.
+// ours) is the MD5 of the file, so this reads nothing but each file's metadata.
 // ---------------------------------------------------------------------------
 async function hashes(req, env) {
   await crewMember(req, env)

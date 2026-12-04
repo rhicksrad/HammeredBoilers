@@ -4,7 +4,7 @@ import {
   ArrowLeft, ArrowRight, Camera, ClipboardList, Headphones, MapPin, MessageCircle, StickyNote, UtensilsCrossed,
   type LucideIcon,
 } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { gameDay, gameTime, isGameday, isPast, result } from '../lib/format'
 import { useLiveTable, upsertById } from '../lib/realtime'
 import type { Game, Photo } from '../lib/types'
@@ -39,12 +39,12 @@ export default function GamePage() {
 
   const loadGame = useCallback(() => {
     if (!id) return
-    supabase.from('games').select('*').eq('id', id).maybeSingle()
+    db.from('games').select('*').eq('id', id).maybeSingle()
       .then(({ data, error }) => { if (!error) setGame(data as Game | null) })
   }, [id])
   const loadPhotos = useCallback(() => {
     if (!id) return
-    supabase.from('photos').select('*').eq('game_id', id).order('created_at', { ascending: false })
+    db.from('photos').select('*').eq('game_id', id).order('created_at', { ascending: false })
       .then(({ data, error }) => { if (!error) setPhotos((data ?? []) as Photo[]) })
   }, [id])
 
@@ -186,7 +186,7 @@ function EditableField({ game, field, Icon, label, placeholder }: {
     setFocused(false)
     const v = val.trim()
     if (v === (game[field] ?? '')) return
-    const { error } = await supabase.from('games').update({ [field]: v || null }).eq('id', game.id)
+    const { error } = await db.from('games').update({ [field]: v || null }).eq('id', game.id)
     if (error) { setVal(game[field] ?? ''); alert(`Couldn't save that: ${error.message}`) }
   }
   return (

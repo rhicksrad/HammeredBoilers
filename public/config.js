@@ -1,8 +1,5 @@
-// Supabase → Project Settings → API. Both values are safe to publish:
-// the publishable key only gets what row-level security allows.
+// Where the site's backend lives: the Cloudflare Worker in worker/ (sign-in, data, live updates, photos and videos).
+// Safe to publish: the Worker only lets signed-in crew members in.
 window.HB_CONFIG = {
-  supabaseUrl: 'https://noyvywdgqugdvsuvtwty.supabase.co',
-  supabaseKey: 'sb_publishable_bRUkqd9hk_WeXjyecWSlng_fnydSie9',
-  // Photo and video storage in Cloudflare R2 (worker/README.md). Leave it out to keep using Supabase storage.
-  filesUrl: 'https://hammered-boilers-files.hicksrch.workers.dev',
+  apiUrl: 'https://hammered-boilers-files.hicksrch.workers.dev',
 }

@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { auth, type EmailStatus } from '../lib/api'
 import Logo from '../components/Logo'
 
-// What email_status() says about an address.
-type Status = 'not_member' | 'new' | 'set_password' | 'password'
+// What the sign-in service says about an address.
+type Status = EmailStatus
 type Step = 'email' | 'password' | 'create'
 
 export default function Login() {
@@ -20,7 +20,7 @@ export default function Login() {
   const checkEmail = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true); setErr(null)
-    const { data, error } = await supabase.rpc('email_status', { p_email: clean })
+    const { data, error } = await auth.emailStatus(clean)
     setBusy(false)
     if (error) return setErr(error.message)
     const s = data as Status
@@ -33,7 +33,7 @@ export default function Login() {
   const signIn = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true); setErr(null)
-    const { error } = await supabase.auth.signInWithPassword({ email: clean, password })
+    const { error } = await auth.signInWithPassword({ email: clean, password })
     setBusy(false)
     if (error) {
       setErr(/invalid/i.test(error.message)
@@ -48,14 +48,11 @@ export default function Login() {
     if (password !== confirm) return setErr("Passwords don't match.")
     setBusy(true); setErr(null)
     if (status === 'new') {
-      const { data, error } = await supabase.auth.signUp({ email: clean, password })
-      if (error) { setBusy(false); return setErr(/database error/i.test(error.message) ? "That email isn't on the crew list." : error.message) }
-      if (!data.session) await supabase.auth.signInWithPassword({ email: clean, password })
-    } else {
-      const { error } = await supabase.rpc('set_first_password', { p_email: clean, p_password: password })
+      const { error } = await auth.signUp({ email: clean, password })
       if (error) { setBusy(false); return setErr(error.message) }
-      const { error: signInErr } = await supabase.auth.signInWithPassword({ email: clean, password })
-      if (signInErr) { setBusy(false); return setErr(signInErr.message) }
+    } else {
+      const { error } = await auth.setFirstPassword({ email: clean, password })
+      if (error) { setBusy(false); return setErr(error.message) }
     }
     setBusy(false)
   }

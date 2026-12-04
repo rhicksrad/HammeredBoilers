@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, ClipboardList, Plus, Star, UtensilsCrossed, X, type LucideIcon } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { useLiveTable, upsertById } from '../lib/realtime'
 import type { ListItem, ListKind } from '../lib/types'
 import { useAuth } from '../auth'
@@ -16,13 +16,13 @@ export default function GameList({ gameId, kind }: { gameId: string; kind: ListK
   const [myScores, setMyScores] = useState<Record<string, number>>({}) // food item id → my rating (only mine is readable)
 
   const load = useCallback(() => {
-    supabase.from('list_items').select('*').eq('game_id', gameId).eq('kind', kind).then(({ data, error }) => {
+    db.from('list_items').select('*').eq('game_id', gameId).eq('kind', kind).then(({ data, error }) => {
       setErr(error?.message ?? null)
       if (!error) setItems((data ?? []) as ListItem[])
       else setItems((cur) => cur ?? [])
     })
     if (kind === 'food') {
-      supabase.from('food_ratings').select('item_id, score, list_items!inner(game_id)').eq('list_items.game_id', gameId)
+      db.rpc<{ item_id: string; score: number }[]>('my_food_scores', { game_id: gameId })
         .then(({ data }) => setMyScores(Object.fromEntries((data ?? []).map((r) => [r.item_id, r.score]))))
     }
   }, [gameId, kind])
@@ -39,11 +39,11 @@ export default function GameList({ gameId, kind }: { gameId: string; kind: ListK
   // Optimistic: update the screen now, then the database; realtime keeps everyone else in sync.
   const patch = async (id: string, changes: Partial<ListItem>) => {
     setItems((cur) => cur?.map((x) => (x.id === id ? { ...x, ...changes } : x)) ?? cur)
-    const { error } = await supabase.from('list_items').update(changes).eq('id', id)
+    const { error } = await db.from('list_items').update(changes).eq('id', id)
     setErr(error?.message ?? null)
   }
   const add = async (label: string) => {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('list_items').insert({ game_id: gameId, kind, label, sort: 1000 }).select().single()
     if (error) return setErr(error.message)
     setItems((cur) => (cur ? upsertById(cur, data as ListItem) : cur))
@@ -65,14 +65,14 @@ export default function GameList({ gameId, kind }: { gameId: string; kind: ListK
       rating_count: (x.rating_count ?? 0) - (prev === undefined ? 0 : 1) + (score === null ? 0 : 1),
     }) ?? cur)
     const { error } = score === null
-      ? await supabase.from('food_ratings').delete().eq('item_id', id).eq('user_id', me!.id)
-      : await supabase.from('food_ratings').upsert({ item_id: id, user_id: me!.id, score }, { onConflict: 'item_id,user_id' })
+      ? await db.from('food_ratings').delete().eq('item_id', id).eq('user_id', me!.id)
+      : await db.from('food_ratings').upsert({ item_id: id, user_id: me!.id, score }, { onConflict: 'item_id,user_id' })
     setErr(error?.message ?? null)
     if (error) load()
   }
   const remove = async (id: string) => {
     setItems((cur) => cur?.filter((x) => x.id !== id) ?? cur)
-    const { error } = await supabase.from('list_items').delete().eq('id', id)
+    const { error } = await db.from('list_items').delete().eq('id', id)
     setErr(error?.message ?? null)
   }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowLeft, Camera, ChevronRight, Heart, Headphones, MessageCircle, Trophy, Users, UtensilsCrossed, type LucideIcon } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { gameDay, isPast, plural, result } from '../lib/format'
 import { usePlaylist } from '../lib/playlist'
 import { useSignedUrls } from '../lib/signedUrls'
@@ -39,14 +39,14 @@ const leader = (counts: Record<string, number>) =>
 
 async function loadAll(): Promise<Data> {
   const [g, p, m, r, f, s, re, c] = await Promise.all([
-    supabase.from('games').select('*').order('kickoff'),
-    supabase.from('photos').select('id, game_id, uploader_id, mime, path, thumb_path, content_hash, created_at'),
-    supabase.from('messages').select('game_id, author_id'),
-    supabase.from('rsvps').select('*'),
-    supabase.from('list_items').select('id, game_id, label, rating_sum, rating_count').eq('kind', 'food').gt('rating_count', 0),
-    supabase.from('song_scores').select('*').gt('rating_count', 0),
-    supabase.from('reactions').select('target_id').eq('target_type', 'photo'),
-    supabase.from('photo_comments').select('photo_id'),
+    db.from('games').select('*').order('kickoff'),
+    db.from('photos').select('id, game_id, uploader_id, mime, path, thumb_path, content_hash, created_at'),
+    db.from('messages').select('game_id, author_id'),
+    db.from('rsvps').select('*'),
+    db.from('list_items').select('id, game_id, label, rating_sum, rating_count').eq('kind', 'food').gt('rating_count', 0),
+    db.from('song_scores').select('*').gt('rating_count', 0),
+    db.from('reactions').select('target_id').eq('target_type', 'photo'),
+    db.from('photo_comments').select('photo_id'),
   ])
   if (g.error) throw g.error
   const loves: Record<string, number> = {}

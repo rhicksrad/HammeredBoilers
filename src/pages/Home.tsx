@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowRight, Camera, ChevronRight, ClipboardList, MapPin, MessageCircle, Plus, RefreshCw, Trophy, Users, UtensilsCrossed } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { lastSync, syncHomeGames } from '../lib/schedule'
 import { gameDay, gameTime, isGameday, isPast, result, when } from '../lib/format'
 import { useLiveTable, upsertById } from '../lib/realtime'
@@ -18,8 +18,8 @@ export default function Home() {
 
   const load = useCallback(async () => {
     const [g, s] = await Promise.all([
-      supabase.from('games').select('*').order('kickoff'),
-      supabase.from('game_stats').select('*'),
+      db.from('games').select('*').order('kickoff'),
+      db.from('game_stats').select('*'),
     ])
     setGames((cur) => (g.error && cur ? cur : (g.data ?? []) as Game[])) // a failed refresh keeps the board on screen
     if (!s.error) setStats(Object.fromEntries(((s.data ?? []) as GameStats[]).map((x) => [x.game_id, x])))
@@ -204,7 +204,7 @@ function AddGame({ onAdded }: { onAdded: () => void }) {
         const local = new Date(`${date}T${time || '12:00'}:00`) // wall time, parsed in the browser's zone
         const browserAhead = -local.getTimezoneOffset()
         const kickoff = new Date(local.getTime() + (browserAhead - tzOffsetMinutes(local)) * 60000)
-        const { error } = await supabase.from('games').insert({ opponent: opponent.trim(), kickoff: kickoff.toISOString(), time_tbd: !time })
+        const { error } = await db.from('games').insert({ opponent: opponent.trim(), kickoff: kickoff.toISOString(), time_tbd: !time })
         if (error) return setErr(error.message)
         setOpen(false); setOpponent(''); setDate(''); setTime(''); onAdded()
       }}

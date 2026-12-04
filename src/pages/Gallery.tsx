@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Download, HardDrive, Images } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/api'
 import { gameDay, isGameday, isPast, plural } from '../lib/format'
 import { useLiveTable, upsertById } from '../lib/realtime'
 import type { Game, Photo } from '../lib/types'
@@ -32,11 +32,11 @@ export default function Gallery() {
   const [usage, setUsage] = useState<Usage | null>(null)
 
   const loadPhotos = useCallback(() => {
-    supabase.from('photos').select('*').order('created_at', { ascending: false })
+    db.from('photos').select('*').order('created_at', { ascending: false })
       .then(({ data, error }) => setPhotos((cur) => (error && cur ? cur : (data ?? []) as Photo[])))
   }, [])
   useEffect(() => {
-    supabase.from('games').select('*').order('kickoff', { ascending: false }).then(({ data }) => setGames((data ?? []) as Game[]))
+    db.from('games').select('*').order('kickoff', { ascending: false }).then(({ data }) => setGames((data ?? []) as Game[]))
     loadPhotos()
   }, [loadPhotos])
 
